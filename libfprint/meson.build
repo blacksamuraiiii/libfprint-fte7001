@@ -122,6 +122,10 @@ driver_sources = {
     'elan' : files('drivers/elan.c'),
     'elanmoc' : files('drivers/elanmoc/elanmoc.c'),
     'elanspi' : files('drivers/elanspi.c'),
+    'fte7001' : files(
+        'drivers/fte7001.c',
+        'drivers/fte7001-matcher.c',
+    ),
     'nb1010' : files('drivers/nb1010.c'),
     'virtual_image' : files('drivers/virtual-image.c'),
     'virtual_device' : files('drivers/virtual-device.c'),
@@ -148,6 +152,7 @@ helper_sources = {
     'openssl': files(),
     'pixman': files(),
     'udev': files(),
+    'gpiod': files(),
     'virtual': files('drivers/virtual-device-listener.c'),
 }
 
