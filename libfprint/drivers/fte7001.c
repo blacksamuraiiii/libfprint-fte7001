@@ -1897,6 +1897,35 @@ fte7001_verify_match_worker (GTask *task, gpointer source, gpointer task_data,
     g_string_free (gs, TRUE);
   }
 
+  /* 探针图落盘（诊断，默认关闭）：设环境变量 FTE7001_PROBE_DUMP=<目录> 后，
+   * 每次成帧校验把当时的 88×88 探针图写成 PGM，便于把失败按压与成功按压
+   * 逐像素对比。纯落盘，不参与判分。生物特征数据 —— 只留本地，绝不进公开仓库。 */
+  {
+    const gchar *dump_dir = g_getenv ("FTE7001_PROBE_DUMP");
+
+    if (dump_dir != NULL && dump_dir[0] != '\0')
+      {
+        g_autoptr (GDateTime) now = g_date_time_new_now_local ();
+        g_autofree gchar *name = g_strdup_printf (
+          "probe-%s-s%.1f-%s.pgm",
+          g_date_time_format (now, "%Y%m%d-%H%M%S"), best,
+          best >= FT9338_MATCH_THRESHOLD ? "MATCH" : "NOMATCH");
+        g_autofree gchar *dump_path = g_build_filename (dump_dir, name, NULL);
+        GString *img = g_string_sized_new (32 + FT9338_IMG_SIZE);
+
+        g_mkdir_with_parents (dump_dir, 0755);
+        g_string_append_printf (img, "P5\n%d %d\n255\n",
+                                FT9338_IMG_DIM, FT9338_IMG_DIM);
+        g_string_append_len (img, (const gchar *) job->probe.pixels,
+                             FT9338_IMG_SIZE);
+        if (g_file_set_contents (dump_path, img->str, img->len, NULL))
+          fp_dbg ("FT9338 probe image dumped: %s", dump_path);
+        else
+          fp_warn ("FT9338 probe image dump failed: %s", dump_path);
+        g_string_free (img, TRUE);
+      }
+  }
+
   g_task_return_int (task, (gssize) roundf (best * 100.0f));
 }
 
