@@ -280,11 +280,13 @@ fte7001_quality_check (const Fte7001Frame *frame,
 
 /* ===== 关键点检测（原型 detect_keypoints）===== */
 
-/* 输出上限：grid 8×8 桶 × 每桶 2 点 = 128 */
-#define FT9338_M_MAX_KPS 128
+/* 输出容量：桶化阶段上限 11×11×2 = 242 个点，数组必须 ≥ 242。
+ * 原值 128 会让 detect_keypoints 尾部的 out[pos] 写出数组
+ * （2026-10-11 实测 probe=137 个特征 → 越界 144 B，最坏 1824 B）。 */
+#define FT9338_M_MAX_KPS 256
 
 static int
-fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* max 128 */)
+fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
 {
   static const float THRESH = 3.0f;
   static const int GRID = 8;
