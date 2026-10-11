@@ -1805,6 +1805,8 @@ fte7001_verify_match_worker (GTask *task, gpointer source, gpointer task_data,
   Fte7001FeatureSet probe_fs;
   float best = 0.0f;
   float scores[32];             /* per-template-frame score trail */
+  guint score_nfeats[32];       /* per-template-frame feature count */
+  guint probe_nfeats = 0;
   guint n_scores = 0;
   guint i;
 
@@ -1846,11 +1848,16 @@ fte7001_verify_match_worker (GTask *task, gpointer source, gpointer task_data,
             if (s > best)
               best = s;
             if (n_scores < G_N_ELEMENTS (scores))
-              scores[n_scores++] = s;
+              {
+                scores[n_scores] = s;
+                score_nfeats[n_scores] = tfs.n_feats;
+                n_scores++;
+              }
           }
           fte7001_feature_set_free (&tfs);
         }
     }
+  probe_nfeats = probe_fs.n_feats;
   fte7001_feature_set_free (&probe_fs);
 
   /* Per-frame score trail in the journal: keeps the raw distribution so
@@ -1873,6 +1880,22 @@ fte7001_verify_match_worker (GTask *task, gpointer source, gpointer task_data,
       fp_dbg ("%s", gs->str);
       g_string_free (gs, TRUE);
     }
+
+  /* Feature-count trail (diagnostic only, no scoring change): the score is
+   * 100 × RANSAC inliers ÷ min(n_feats), so the per-frame inlier count is
+   * recoverable offline from (score, counts).  Separates "probe image too
+   * poor to yield features" from "probe has many spurious features that
+   * dilute the denominator" without touching the matcher. */
+  {
+    GString *gs = g_string_new ("FT9338 verify feature counts:");
+
+    g_string_append_printf (gs, " probe=%u template=[", probe_nfeats);
+    for (i = 0; i < n_scores; i++)
+      g_string_append_printf (gs, "%s%u", i > 0 ? " " : "", score_nfeats[i]);
+    g_string_append (gs, "]");
+    fp_dbg ("%s", gs->str);
+    g_string_free (gs, TRUE);
+  }
 
   g_task_return_int (task, (gssize) roundf (best * 100.0f));
 }
