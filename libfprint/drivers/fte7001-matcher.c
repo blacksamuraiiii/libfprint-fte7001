@@ -172,6 +172,7 @@ mt_sample2 (Mt19937 *r, uint32_t n, uint32_t out[2])
 
 static const double SIGMAS[FT9338_M_SIGMA_COUNT] = { 2.0, 2.8, 4.0, 5.7 };
 
+/* px / out 均为裁行布局（行距 FT9338_IMG_W，高 FT9338_IMG_H） */
 static void
 fte7001_gauss_blur (const float *px, double sigma, float *out /* W*H */)
 {
@@ -194,20 +195,20 @@ fte7001_gauss_blur (const float *px, double sigma, float *out /* W*H */)
   for (k = 0; k < ksize; k++)
     g[k] /= s;
 
-  tmp = malloc (sizeof (float) * FT9338_IMG_SIZE);
+  tmp = malloc (sizeof (float) * FT9338_IMG_CROP_SIZE);
   assert (tmp);
 
   /* horizontal */
-  for (y = 0; y < FT9338_IMG_DIM; y++)
+  for (y = 0; y < FT9338_IMG_H; y++)
     {
-      int row = y * FT9338_IMG_DIM;
-      for (x = 0; x < FT9338_IMG_DIM; x++)
+      int row = y * FT9338_IMG_W;
+      for (x = 0; x < FT9338_IMG_W; x++)
         {
           double acc = 0.0;
           for (k = 0; k < ksize; k++)
             {
               int xx = x + k - radius;
-              if (xx >= 0 && xx < FT9338_IMG_DIM)
+              if (xx >= 0 && xx < FT9338_IMG_W)
                 acc += g[k] * (double) px[row + xx];
             }
           tmp[row + x] = (float) acc;
@@ -215,17 +216,17 @@ fte7001_gauss_blur (const float *px, double sigma, float *out /* W*H */)
     }
 
   /* vertical */
-  for (y = 0; y < FT9338_IMG_DIM; y++)
-    for (x = 0; x < FT9338_IMG_DIM; x++)
+  for (y = 0; y < FT9338_IMG_H; y++)
+    for (x = 0; x < FT9338_IMG_W; x++)
       {
         double acc = 0.0;
         for (k = 0; k < ksize; k++)
           {
             int yy = y + k - radius;
-            if (yy >= 0 && yy < FT9338_IMG_DIM)
-              acc += g[k] * (double) tmp[yy * FT9338_IMG_DIM + x];
+            if (yy >= 0 && yy < FT9338_IMG_H)
+              acc += g[k] * (double) tmp[yy * FT9338_IMG_W + x];
           }
-        out[y * FT9338_IMG_DIM + x] = (float) acc;
+        out[y * FT9338_IMG_W + x] = (float) acc;
       }
 
   free (tmp);
@@ -237,20 +238,21 @@ bool
 fte7001_quality_check (const Fte7001Frame *frame,
                        float *coverage, float *mean_tc)
 {
-  /* 逐行对照原型 L62-70。86×86 个 3×3 窗。 */
-  const uint8_t *px = frame->pixels;
+  /* 逐行对照原型 L62-70；裁行后 79×86 个 3×3 窗（原型为 86×86）。
+   * 帧缓冲仍 88×88 —— 行距 FT9338_IMG_STRIDE，跳过前 616 B 回显带。 */
+  const uint8_t *px = frame->pixels + FT9338_IMG_CROP_OFF;
   int y, x, i;
   double sum_tc = 0.0;
   long n_tc = 0, n_cov = 0;
 
-  for (y = 1; y < FT9338_IMG_DIM - 1; y++)
-    for (x = 1; x < FT9338_IMG_DIM - 1; x++)
+  for (y = 1; y < FT9338_IMG_H - 1; y++)
+    for (x = 1; x < FT9338_IMG_W - 1; x++)
       {
         double vals[9], m = 0.0, ss = 0.0, tc;
         for (i = 0; i < 9; i++)
           {
             int dy = (i / 3) - 1, dx = (i % 3) - 1;
-            vals[i] = (double) px[(y + dy) * FT9338_IMG_DIM + x + dx];
+            vals[i] = (double) px[(y + dy) * FT9338_IMG_W + x + dx];
             m += vals[i];
           }
         m /= 9.0;
@@ -290,8 +292,8 @@ fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
 {
   static const float THRESH = 3.0f;
   static const int GRID = 8;
-  float layers[FT9338_M_SIGMA_COUNT][FT9338_IMG_SIZE];
-  float dogs[3][FT9338_IMG_SIZE];
+  float layers[FT9338_M_SIGMA_COUNT][FT9338_IMG_CROP_SIZE];
+  float dogs[3][FT9338_IMG_CROP_SIZE];
   Fte7001Keypoint pts[1024];
   int n_pts = 0;
   int li, x, y;
@@ -299,7 +301,7 @@ fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
   for (li = 0; li < FT9338_M_SIGMA_COUNT; li++)
     fte7001_gauss_blur (px, SIGMAS[li], layers[li]);
   for (li = 0; li < 3; li++)
-    for (y = 0; y < FT9338_IMG_SIZE; y++)
+    for (y = 0; y < FT9338_IMG_CROP_SIZE; y++)
       dogs[li][y] = layers[li + 1][y] - layers[li][y];
 
   for (li = 0; li < 3; li++)
@@ -309,10 +311,10 @@ fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
       const float *dnext = dogs[li < 2 ? li + 1 : 2];
       int same = (li == 0) || (li == 2);
 
-      for (y = 2; y < FT9338_IMG_DIM - 2; y++)
-        for (x = 2; x < FT9338_IMG_DIM - 2; x++)
+      for (y = 2; y < FT9338_IMG_H - 2; y++)
+        for (x = 2; x < FT9338_IMG_W - 2; x++)
           {
-            float v = dog[y * FT9338_IMG_DIM + x];
+            float v = dog[y * FT9338_IMG_W + x];
             int is_max = 1, is_min = 1;
             int dy, dx, stop = 0;
 
@@ -324,7 +326,7 @@ fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
                   float nv;
                   if (dy == 0 && dx == 0)
                     continue;
-                  nv = dog[(y + dy) * FT9338_IMG_DIM + x + dx];
+                  nv = dog[(y + dy) * FT9338_IMG_W + x + dx];
                   if (nv >= v)
                     is_max = 0;
                   if (nv <= v)
@@ -339,8 +341,8 @@ fte7001_detect_keypoints (const float *px, Fte7001Keypoint *out /* ≥242 */)
                 int l;
                 for (l = 0; l < 2; l++)
                   {
-                    float nv = l == 0 ? dprev[y * FT9338_IMG_DIM + x]
-                                       : dnext[y * FT9338_IMG_DIM + x];
+                    float nv = l == 0 ? dprev[y * FT9338_IMG_W + x]
+                                       : dnext[y * FT9338_IMG_W + x];
                     if (is_max && nv >= v)
                       {
                         is_max = 0;
@@ -440,12 +442,12 @@ fte7001_patch_orient (const float *px, int ox, int oy)
       {
         int cx = ox + pxx, cy = oy + py;
         double gx = 0.0, gy = 0.0, mag;
-        if (cx > 0 && cx < FT9338_IMG_DIM - 1)
-          gx = (double) px[cy * FT9338_IMG_DIM + cx + 1] -
-               (double) px[cy * FT9338_IMG_DIM + cx - 1];
-        if (cy > 0 && cy < FT9338_IMG_DIM - 1)
-          gy = (double) px[(cy + 1) * FT9338_IMG_DIM + cx] -
-               (double) px[(cy - 1) * FT9338_IMG_DIM + cx];
+        if (cx > 0 && cx < FT9338_IMG_W - 1)
+          gx = (double) px[cy * FT9338_IMG_W + cx + 1] -
+               (double) px[cy * FT9338_IMG_W + cx - 1];
+        if (cy > 0 && cy < FT9338_IMG_H - 1)
+          gy = (double) px[(cy + 1) * FT9338_IMG_W + cx] -
+               (double) px[(cy - 1) * FT9338_IMG_W + cx];
         mag = hypot (gx, gy);
         if (mag < 1e-6)
           continue;
@@ -473,8 +475,8 @@ fte7001_describe (const float *px, const Fte7001Keypoint *kp,
   double n = 0.0;
 
   if (ox < 1 || oy < 1 ||
-      ox + FT9338_M_PATCH > FT9338_IMG_DIM - 1 ||
-      oy + FT9338_M_PATCH > FT9338_IMG_DIM - 1)
+      ox + FT9338_M_PATCH > FT9338_IMG_W - 1 ||
+      oy + FT9338_M_PATCH > FT9338_IMG_H - 1)
     return 0;
 
   ob = fte7001_patch_orient (px, ox, oy);
@@ -489,10 +491,10 @@ fte7001_describe (const float *px, const Fte7001Keypoint *kp,
 
         /* describe 内的梯度不做边界截断（原型 L135-136 直接下标，
          * ox/oy≥1 + patch 界内保证合法） */
-        gx = (double) px[cy * FT9338_IMG_DIM + cx + 1] -
-             (double) px[cy * FT9338_IMG_DIM + cx - 1];
-        gy = (double) px[(cy + 1) * FT9338_IMG_DIM + cx] -
-             (double) px[(cy - 1) * FT9338_IMG_DIM + cx];
+        gx = (double) px[cy * FT9338_IMG_W + cx + 1] -
+             (double) px[cy * FT9338_IMG_W + cx - 1];
+        gy = (double) px[(cy + 1) * FT9338_IMG_W + cx] -
+             (double) px[(cy - 1) * FT9338_IMG_W + cx];
         mag = hypot (gx, gy);
         ang = (int) (((atan2 (gy, gx) + M_PI) / (2.0 * M_PI)) * 8.0) % 8;
         ang = ((ang - ob) % 8 + 8) % 8;
@@ -516,12 +518,15 @@ Fte7001FeatureSet
 fte7001_feature_extract (const Fte7001Frame *frame)
 {
   Fte7001FeatureSet fs = { NULL, NULL, 0 };
-  float px[FT9338_IMG_SIZE];
+  float px[FT9338_IMG_CROP_SIZE];
   Fte7001Keypoint kps[FT9338_M_MAX_KPS];
   int n_kps, i;
 
-  for (i = 0; i < FT9338_IMG_SIZE; i++)
-    px[i] = (float) frame->pixels[i];
+  /* 裁行：丢掉行 0–6（616 B 回显带），只把行 7–87 转成 float。
+   * 下游（gauss_blur / detect_keypoints / patch_orient / describe）
+   * 一律按裁行布局索引：行距 FT9338_IMG_W，高 FT9338_IMG_H。 */
+  for (i = 0; i < FT9338_IMG_CROP_SIZE; i++)
+    px[i] = (float) frame->pixels[FT9338_IMG_CROP_OFF + i];
 
   n_kps = fte7001_detect_keypoints (px, kps);
   if (n_kps == 0)

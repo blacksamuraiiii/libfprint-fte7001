@@ -1,7 +1,11 @@
 /* fte7001-matcher.h — FTE7001 形态 B 关键点匹配器（FpDevice 形态）
  *
- * 参数全部照抄 tools/kp-matcher-prototype.py v3（2026-10-07 实测定稿）：
- * 留一验证 9 帧模板真指 10/10、异指 0/4、阈值 7.0。勿调参。
+ * 参数照抄 tools/kp-matcher-prototype.py v3（2026-10-07 实测定稿），
+ * 2026-10-15 起按裁行几何重标：匹配器只读 88×88 帧的第 7–87 行
+ * （前 616 B 是 SPI 回显带，不是图像），阈值 7.0 → 5.0。
+ * 现行标定（32 张真指探针 / 7 张异指）：离线真指 22/32、异指最大
+ * 4.24、模拟质量闸门后真指 30/32；实机重录模板后 8/8 通过。
+ * 边际仅 0.76，很薄 —— 动参数前先跑标定，勿凭感觉调。
  *
  * 本单元纯 C99 + libm，无 GLib 依赖，可脱离 libfprint 单独编译测试。
  */
@@ -12,9 +16,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* ---- 图像与匹配参数（原型定稿，勿改） ---- */
-#define FT9338_IMG_DIM 88                       /* 88×88 */
-#define FT9338_IMG_SIZE (FT9338_IMG_DIM * FT9338_IMG_DIM)   /* 7744 */
+/* ---- 图像几何（裁行版；匹配参数仍为原型定稿，勿调） ----
+ * 88×88 原始缓冲的行 0–6（616 B）是 SPI 回显/同步图案，不是指纹图像
+ * （归档 15-质量闸门标定-20261013 §9.6 读窗口实验 + §10.2 在线模拟 定谳）。
+ * 匹配器只吃行 7–87 = 88×81 = 7128 B。原始帧缓冲与 wire 模板格式仍是
+ * 7744 B/帧 —— 裁行只发生在 matcher 内部，旧模板无需重录。 */
+#define FT9338_IMG_STRIDE 88        /* 原始帧行距（= 原始边长） */
+#define FT9338_IMG_CROP_ROWS 7      /* 回显带行数 */
+#define FT9338_IMG_W 88            /* 匹配器可见列数 */
+#define FT9338_IMG_H 81            /* 匹配器可见行数 = 88 − 7 */
+#define FT9338_IMG_CROP_OFF (FT9338_IMG_CROP_ROWS * FT9338_IMG_STRIDE)  /* 616 */
+#define FT9338_IMG_CROP_SIZE (FT9338_IMG_W * FT9338_IMG_H)              /* 7128 */
+#define FT9338_IMG_SIZE (FT9338_IMG_STRIDE * FT9338_IMG_STRIDE)         /* 7744 */
+#define FT9338_IMG_DIM FT9338_IMG_STRIDE    /* 旧名保留：原始缓冲边长，勿用于循环上界 */
 #define FT9338_M_PATCH 16                       /* patch 16×16（2× 脊距 8px） */
 #define FT9338_M_SIGMA_COUNT 4                  /* 高斯层数 */
 #define FT9338_M_DESC_DIM 128                   /* 4×4 cells × 8 bins */
@@ -22,14 +36,19 @@
 #define FT9338_M_RANSAC_ITERS 200               /* 相似变换迭代 */
 #define FT9338_M_RANSAC_TOL 2.5                 /* 内点容差 px */
 #define FT9338_M_MIN_FEATS 6                    /* 低于此特征数直接 0 分 */
-#define FT9338_MATCH_THRESHOLD 7.0              /* 分界 4.2 倍的实测定稿 */
+/* 裁行版重标（2026-10-13 §10.2，1092 对全实算）：裁行后离线异指上界 4.24
+ * （真指静态中位 8.55）；阈值 5.0 → 静态真指 22/32、异指 0/7；在线模拟
+ * （含模板更新）真指 30/32、异指 0/7。⚠ 与异指上界只差 0.76，边际薄
+ * （异指样本仅 7 张、单人单指）——观察期按实测数据复核，勿再拍脑袋调。 */
+#define FT9338_MATCH_THRESHOLD 5.0
 /* 质量闸门（附篇三 C.4 必配件）：d02 废片实测 cov=0.46/mtc=10.0 被正确拒绝 */
 #define FT9338_Q_MIN_COVERAGE 0.70              /* 3×3 对比度>4 像素占比 */
 #define FT9338_Q_MIN_MEAN_TC 15.0                /* 平均局部对比度 */
 
 /* ---- 数据类型 ---- */
 
-/* 一帧已取反的交付格式原图（88×88，1 B/px，调用方管理生命周期） */
+/* 一帧已取反的交付格式原图（88×88 = 7744 B，1 B/px，含前 7 行回显带；
+ * 调用方管理生命周期。matcher 内部按 FT9338_IMG_CROP_OFF 裁到 88×81）。 */
 typedef struct {
   uint8_t pixels[FT9338_IMG_SIZE];
 } Fte7001Frame;
