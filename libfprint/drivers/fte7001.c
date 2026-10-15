@@ -1655,14 +1655,37 @@ fte7001_capture_complete (FpiSsm *ssm, FpDevice *dev, GError *error)
             /* Retryable (finger-wait timeout / quality cap): report the
              * stage with the retry error so the UI can prompt, then
              * restart the capture SSM — form B has no framework-side
-             * re-arm loop (fte3600 restarts its scan the same way). */
-            fpi_device_enroll_progress (dev, self->enroll_stage, NULL, e);
-            if (error) g_error_free (error);
+             * re-arm loop (fte3600 restarts its scan the same way).
+             *
+             * Ownership (framework contract, libfprint/fpi-device.c): both
+             * fpi_device_enroll_progress() and fpi_device_enroll_complete()
+             * TAKE OWNERSHIP of the error they are handed — enroll_progress
+             * ends with g_clear_error (&error) itself.  Hand over a copy
+             * and free only our own references here; the earlier
+             * "pass it, then free it again" form double-freed the same
+             * GError and killed fprintd with SIGABRT inside g_error_free
+             * (2026-10-15, enroll after three quality-gate rejects:
+             * stack #6 g_error_free ← #7 fte7001_capture_complete). */
+            fpi_device_enroll_progress (dev, self->enroll_stage, NULL,
+                                        g_error_copy (e));
+            if (e != error)
+              g_clear_error (&e);
+            g_clear_error (&error);
             fte7001_start_capture_ssm (self, dev);
             return;
           }
-        fpi_device_enroll_complete (dev, NULL, e ? e : error);
-        if (e != error) g_error_free (e);
+        /* Non-retryable: hand the error over (ownership transferred to the
+         * framework); only the locally built retry error is new, so the
+         * original error is ours to drop. */
+        if (e != error)
+          {
+            fpi_device_enroll_complete (dev, NULL, e);
+            g_clear_error (&error);
+          }
+        else
+          {
+            fpi_device_enroll_complete (dev, NULL, error);
+          }
         return;
       }
   }

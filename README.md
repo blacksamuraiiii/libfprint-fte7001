@@ -11,11 +11,14 @@
 >   cold-boot firmware upload (volatile RAM firmware), pure-5B polling
 >   with suspend soft-wake watchdog and double-frame finger confirmation.
 > - `libfprint/drivers/fte7001-matcher.c` / `.h` — self-contained
->   keypoint matcher (DoG + descriptors + RANSAC, pure C99, no GLib),
->   calibrated on the real sensor (leave-one-out: genuine min 13.1,
->   impostor max 3.1, threshold 7.0). The sensor is 88×88 and yields
->   ~1 NBIS minutia per frame, so the FpImageDevice+NBIS path cannot
->   work; the driver therefore implements enroll/verify itself.
+>   keypoint matcher (DoG + descriptors + RANSAC, pure C99, no GLib).
+>   It scores only rows 7–87 of each 88×88 frame (the leading 616 B are
+>   SPI echo, not image) and accepts at `FT9338_MATCH_THRESHOLD` 5.0,
+>   calibrated on the real sensor: 22 of 32 genuine probe images pass
+>   offline (30/32 with the quality gate simulated), while the worst of
+>   7 impostor images reaches 4.24. The sensor yields ~1 NBIS minutia
+>   per frame, so the FpImageDevice+NBIS path cannot work; the driver
+>   therefore implements enroll/verify itself.
 > - `libfprint/drivers/ft9338-firmware.inc` — vendor firmware blob
 >   (see licensing note in the file header).
 > - SPI core additions (backported from the fte3600 downstream fork):
@@ -38,6 +41,60 @@
 > against a third-party fork; releases here continue that version
 > line (starting at v2.1) while tracking official libfprint releases
 > directly.
+>
+> **中文说明：[README_zh.md](README_zh.md)**（改动清单、版本记录、构建步骤）。
+>
+> **Current downstream release: v2.2** — see [Downstream releases](#downstream-releases).
+> The libfprint base stays the untouched official `v1.94.10`;
+> `meson.build` keeps reporting `1.94.10` on purpose.
+
+## Downstream releases
+
+Versions of *this* repository only. The libfprint base is the untouched
+official `v1.94.10` release, and `meson.build` keeps reporting `1.94.10`
+on purpose — the downstream version lives in this file and in the git
+tags.
+
+### v2.2 — 2026-10-15
+
+Matcher accuracy work (crop + threshold) plus one crash fix.
+
+- `fte7001-matcher.{c,h}`: **input cropped to rows 7–87** (88×81). The
+  first 616 B of every frame are SPI echo, not image, but the matcher
+  used to read them as rows 0–6. New `FT9338_IMG_STRIDE` /
+  `FT9338_IMG_CROP_ROWS` / `FT9338_IMG_W` / `FT9338_IMG_H` constants;
+  blur, quality check, keypoint detection, patch orientation and
+  descriptor stages now all run on the cropped geometry. The frame
+  buffer and the wire format stay 7744 B, so existing enrolments remain
+  valid.
+- **Match threshold retuned 7.0 → 5.0** (`FT9338_MATCH_THRESHOLD`) on
+  the cropped geometry: 32 genuine probe images pass 22/32 offline and
+  30/32 with the quality gate simulated; 7 impostor images top out at
+  4.24 and none pass. The margin is thin (0.76) by design — this sensor
+  is that coarse.
+- `fte7001.c`: **fix a double free on the enroll retry path.** The
+  framework takes ownership of the `GError` handed to
+  `fpi_device_enroll_progress()` / `fpi_device_enroll_complete()`
+  (`g_clear_error()` inside `fpi-device.c`), so handing the error over
+  and then freeing it again aborted fprintd with SIGABRT in
+  `g_error_free` after three consecutive quality-gate rejects during
+  enroll. A copy is handed over now; only local references are freed.
+- Diagnostics: optional raw probe-image dump behind the
+  `FTE7001_PROBE_DUMP` environment variable; per-frame feature counts
+  logged in the verify worker; the keypoint output buffer is now sized
+  from the actual bucket stage.
+- On-device, after re-enrolling the finger: 8/8 verifies pass (scores
+  5.3–62.2), single-frame scoring takes 0.13–0.32 s. The misses seen
+  before that were traced to the old template (repeated and dead
+  captures), not to the driver.
+
+### v2.1 — 2026-10-08
+
+First release of this tree on the official `v1.94.10` base: the FT9338
+driver, the self-contained matcher, the SPI core additions
+(`fpi_spi_transfer_set_full_duplex()`, `..._set_sensitive()`,
+`fpi_print_get_type()`), the device-core suspend/close fix, meson
+registration and `tests/fte7001/`.
 
 ## Build
 
