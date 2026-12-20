@@ -87,4 +87,15 @@ void fte7001_feature_set_free (Fte7001FeatureSet *fs);
 float fte7001_match_score (const Fte7001FeatureSet *a,
                            const Fte7001FeatureSet *b);
 
+/* 双向打分：返回 max(score(a,b), score(b,a))。
+ *
+ * fte7001_match_score() 不是对称的：Lowe 比率检验与 RANSAC 采样都以 a 的
+ * 特征为基准方向，交换参数后分数可差数分（实测 ~1-5 分）。驱动按
+ * (模板, 探针) 顺序调用，2026-12 用 228 张真指探针 + 7 张异指复核：
+ * 单向 82.5% 探针通过 / 按按压 86.6%；双向取最大 86.4% / 90.4%，
+ * 异指最高分不升（仍 4.3），无阈值改动。代价是匹配耗时翻倍
+ * （单帧 ~2 ms → ~4 ms）。分方向打分接口保留，供原型同图同分契约使用。 */
+float fte7001_match_score_symmetric (const Fte7001FeatureSet *a,
+                                     const Fte7001FeatureSet *b);
+
 #endif /* FTE7001_MATCHER_H */

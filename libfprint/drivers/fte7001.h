@@ -75,7 +75,12 @@
 #define FT9338_FE_CHECK_DELAY_MS     10   /* between rounds */
 #define FT9338_WARM_RETRY_MAX         2   /* MCU idle re-reads before cold path */
 #define FT9338_WARM_RETRY_DELAY_MS  150   /* between warm re-reads */
-#define FT9338_SUSPEND_WAKE_FRAMES   20   /* all-zero 5B frames (~1 s) before 0x70 soft wake */
+/* all-zero 5B frames before 0x70 soft wake.  ARM 后芯片很快进入全零挂起态
+ * （2026-12 实测日志：ARM 后首帧非零、随即全零），旧值 20 帧（~1 s）
+ * 意味着等待态约 1 s 盲窗，手指落在这段时间会等到下次唤醒才被看到；
+ * 2026-12 实测 15 天 770 次软唤醒、间隔中位 2.0 s。降到 5 帧（~250 ms）
+ * 缩短盲窗，软唤醒写命令代价可忽略。 */
+#define FT9338_SUSPEND_WAKE_FRAMES    5
 
 typedef struct
 {

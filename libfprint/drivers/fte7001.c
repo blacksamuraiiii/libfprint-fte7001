@@ -1287,9 +1287,13 @@ fte7001_capture_handler (FpiSsm *ssm, FpDevice *dev)
       static const guint8 cmd70[1] = { 0x70 };
 
       finger_status = fte7001_finger_present (self);
-      fp_dbg ("FT9338 0x1D 5B: %02x %02x %02x %02x %02x  ready=%d",
-               self->small_rx[0], self->small_rx[1], self->small_rx[2],
-               self->small_rx[3], self->small_rx[4], finger_status);
+      /* 全零挂起帧不逐帧打印：等待态每 50 ms 一帧，主循环一开就刷屏
+       * （2026-12 实测 15 天 2.4 万行，约占 fprintd 日志 27%）。只在
+       * 帧非零（含手指就绪）时记录。 */
+      if (finger_status || fte7001_buf_has_data (self->small_rx, 5))
+        fp_dbg ("FT9338 0x1D 5B: %02x %02x %02x %02x %02x  ready=%d",
+                 self->small_rx[0], self->small_rx[1], self->small_rx[2],
+                 self->small_rx[3], self->small_rx[4], finger_status);
       if (finger_status)
         {
           /* Two-frame confirmation: re-read after 60 ms and require the
@@ -1867,7 +1871,7 @@ fte7001_verify_match_worker (GTask *task, gpointer source, gpointer task_data,
             float s = 0.0f;
 
             if (tfs.n_feats >= FT9338_M_MIN_FEATS)
-              s = fte7001_match_score (&tfs, &probe_fs);
+              s = fte7001_match_score_symmetric (&tfs, &probe_fs);
             if (s > best)
               best = s;
             if (n_scores < G_N_ELEMENTS (scores))

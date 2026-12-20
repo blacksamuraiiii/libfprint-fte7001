@@ -725,3 +725,15 @@ fte7001_match_score (const Fte7001FeatureSet *a, const Fte7001FeatureSet *b)
                               a->n_feats : b->n_feats));
   }
 }
+
+/* 双向取最大：Lowe 比率与 RANSAC 采样以第一参数为基准方向，单向打分
+ * 不对称；两个方向都算一遍取最高分（见头文件说明）。 */
+float
+fte7001_match_score_symmetric (const Fte7001FeatureSet *a,
+                               const Fte7001FeatureSet *b)
+{
+  float ab = fte7001_match_score (a, b);
+  float ba = fte7001_match_score (b, a);
+
+  return ab > ba ? ab : ba;
+}

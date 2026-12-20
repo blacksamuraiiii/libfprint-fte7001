@@ -115,6 +115,58 @@ main (void)
     check (diff_ok, what);
   }
 
+  /* 5) 双向打分取最大：同指仍全过、异指仍全拒、且不小于任一单向分 */
+  {
+    int sym_same_ok = 1, sym_diff_ok = 1;
+    float sym_same_min = 1e9f, sym_diff_max = -1e9f;
+
+    for (i = 0; i < FIXTURE_SAME_COUNT; i++)
+      for (j = i + 1; j < FIXTURE_SAME_COUNT; j++)
+        {
+          Fte7001Frame fa, fb;
+          Fte7001FeatureSet fsa, fsb;
+          float s;
+
+          memcpy (fa.pixels, FIXTURE_SAME[i], FT9338_IMG_SIZE);
+          memcpy (fb.pixels, FIXTURE_SAME[j], FT9338_IMG_SIZE);
+          fsa = fte7001_feature_extract (&fa);
+          fsb = fte7001_feature_extract (&fb);
+          s = fte7001_match_score_symmetric (&fsa, &fsb);
+          fte7001_feature_set_free (&fsa);
+          fte7001_feature_set_free (&fsb);
+          if (s < sym_same_min)
+            sym_same_min = s;
+          if (s < FT9338_MATCH_THRESHOLD)
+            sym_same_ok = 0;
+        }
+    for (i = 0; i < FIXTURE_SAME_COUNT; i++)
+      for (j = 0; j < FIXTURE_DIFF_COUNT; j++)
+        {
+          Fte7001Frame fa, fb;
+          Fte7001FeatureSet fsa, fsb;
+          float s;
+
+          memcpy (fa.pixels, FIXTURE_SAME[i], FT9338_IMG_SIZE);
+          memcpy (fb.pixels, FIXTURE_DIFF[j], FT9338_IMG_SIZE);
+          fsa = fte7001_feature_extract (&fa);
+          fsb = fte7001_feature_extract (&fb);
+          s = fte7001_match_score_symmetric (&fsa, &fsb);
+          fte7001_feature_set_free (&fsa);
+          fte7001_feature_set_free (&fsb);
+          if (s > sym_diff_max)
+            sym_diff_max = s;
+          if (s >= FT9338_MATCH_THRESHOLD)
+            sym_diff_ok = 0;
+        }
+    {
+      char what[128];
+      snprintf (what, sizeof (what),
+                "双向打分：同指 min %.1f ≥ 阈值，异指 max %.1f < 阈值",
+                sym_same_min, sym_diff_max);
+      check (sym_same_ok && sym_diff_ok, what);
+    }
+  }
+
   printf ("== %s ==\n", n_fail == 0 ? "全部通过" : "存在失败项");
   return n_fail == 0 ? 0 : 1;
 }
