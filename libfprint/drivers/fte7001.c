@@ -16,6 +16,12 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
+/* fpi-log.h 要求 FP_COMPONENT 在包含 drivers_api.h 之前定义，否则日志域
+ * 落回默认的 "libfprint"（上游其他驱动均先定义）。2026-12 实测：定义在
+ * include 之后时所有驱动日志都进 "libfprint" 域，G_MESSAGES_DEBUG 无法
+ * 按驱动单独过滤。 */
+#define FP_COMPONENT "fte7001"
+
 #include "fte7001.h"
 #include "drivers_api.h"
 #include "fte7001-matcher.h"
@@ -33,8 +39,6 @@
 
 /* Embedded FT9338 cold-boot firmware blob (Windows cold-boot capture verified, 14136 B) */
 #include "ft9338-firmware.inc"
-
-#define FP_COMPONENT "fte7001"
 
 /* ----- GPIO profiles (OneMix3) ----- */
 static const Fte7001GpioProfile fte7001_gpio_profiles[] = {
@@ -75,6 +79,7 @@ struct _FpiDeviceFte7001
   gint              spi_fd;
   guint8            small_rx[FT9338_SMALL_FRAME_SIZE];
   gboolean          small_rx_valid;
+  gboolean          wake_logged;         /* soft-wake already logged this capture SSM */
   guint8           *capture_tx;
   guint8           *capture_rx;
   gint64            capture_deadline;
@@ -1316,8 +1321,14 @@ fte7001_capture_handler (FpiSsm *ssm, FpDevice *dev)
       if (self->false_finger_count >= FT9338_SUSPEND_WAKE_FRAMES)
         {
           self->false_finger_count = 0;
-          fp_dbg ("FT9338 wait loop: %u all-zero frames → 0x70 soft wake + re-ARM",
-                  FT9338_SUSPEND_WAKE_FRAMES);
+          /* 盲窗缩短后软唤醒可能每 ~0.3 s 一次：每个采图 SSM 只记首行，
+           * 避免等待态再次刷屏。 */
+          if (!self->wake_logged)
+            {
+              self->wake_logged = TRUE;
+              fp_dbg ("FT9338 wait loop: %u all-zero frames → 0x70 soft wake + re-ARM",
+                      FT9338_SUSPEND_WAKE_FRAMES);
+            }
           fte7001_submit_write_only (ssm, cmd70, 1);
           return;
         }
@@ -2053,6 +2064,7 @@ fte7001_start_capture_ssm (FpiDeviceFte7001 *self, FpDevice *dev)
 
   self->image_handed_over = FALSE;
   self->quality_retries = 0;
+  self->wake_logged = FALSE;
   self->capture_deadline =
     g_get_monotonic_time () + (gint64) FT9338_FINGER_TIMEOUT_MS * 1000;
   ssm = fpi_ssm_new (dev, fte7001_capture_handler, FTE7001_CAPTURE_NSTATES);

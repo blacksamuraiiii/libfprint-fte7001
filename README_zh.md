@@ -53,8 +53,9 @@ Cherry Trail / Braswell 平板）添加支持。
 - **缩短挂起盲窗**：`FT9338_SUSPEND_WAKE_FRAMES` 20→5（1 s→250 ms）。芯片 ARM 后很快进入
   全零挂起态；15 天日志实测 770 次软唤醒、间隔中位 2.0 s，旧值留下 ~1 s 盲窗，落在这段时间的
   手指要等下次唤醒才被看到。
-- **日志减噪**：等待循环不再逐帧打印全零 5B 轮询（15 天 2.4 万行）；非零/就绪帧照常记录。
-  若宿主设了 `G_MESSAGES_DEBUG=all`，收窄为 `libfprint-fte7001` 可去掉 SSM 逐状态行
+- **日志减噪**：等待循环不再逐帧打印全零 5B 轮询（15 天 2.4 万行）、软唤醒行每个采图会话
+  只记一次；非零/就绪帧照常记录。`FP_COMPONENT` 移到 include 之前修正日志域（原先落回默认
+  `libfprint` 域），`G_MESSAGES_DEBUG` 收窄为 `libfprint-fte7001` 才能真正去掉 SSM 逐状态行
   （15 天 6 万行）并保留驱动日志。
 - **变基到上游 master `e7d5dff0`**（v1.94.10 之后 239 个提交）：驱动注册改到新
   `drivers_info` meson 结构；敏感脱敏移植到新的 `fp_dbg_hex_dump_data()` 日志接口；删掉

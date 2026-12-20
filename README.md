@@ -82,9 +82,13 @@ rebase onto upstream master.
   a median 2.0 s interval, leaving a ~1 s window in which a touch is
   missed until the next wake.
 - **Quieter logs**: the wait loop no longer logs all-zero 5B polls (24k
-  lines in 15 days); non-zero/ready frames are still logged. On hosts
-  with `G_MESSAGES_DEBUG=all`, narrowing it to `libfprint-fte7001` stops
-  the per-state SSM lines (60k lines/15 days) while keeping driver logs.
+  lines in 15 days) or repeats the soft-wake line (once per capture
+  session); non-zero/ready frames are still logged. `FP_COMPONENT` is
+  now defined before including `drivers_api.h` so the driver really logs
+  under `libfprint-fte7001` (it used to fall back to the generic
+  `libfprint` domain). Narrowing `G_MESSAGES_DEBUG=all` to
+  `libfprint-fte7001` therefore keeps driver logs and stops the
+  per-state SSM lines (60k lines/15 days).
 - **Rebased onto upstream master `e7d5dff0`** (239 commits after
   v1.94.10): adapted driver registration to the new `drivers_info`
   meson layout, ported the sensitive redaction to the new
