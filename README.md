@@ -74,8 +74,8 @@ rebase onto upstream master.
   7 impostor probes): probe pass 82.5% → 86.4%, per-press pass
   86.6% → 90.4%, impostor maximum stays 4.3, threshold stays 5.0.
   `fte7001_match_score()` is unchanged so the Python prototype parity
-  contract still holds. Matching cost doubles (~28 ms → ~56 ms per
-  9-frame verify, still negligible next to capture polling).
+  contract still holds. Matching cost per pair doubles (~2 ms → ~4 ms; a 9-frame verify
+  measured ~56 ms → ~75 ms, still negligible next to capture polling).
 - **Shorter suspend blind window**: `FT9338_SUSPEND_WAKE_FRAMES`
   20 → 5 (1 s → 250 ms). The chip enters the all-zero suspend state
   almost immediately after ARM; 15 days of logs showed 770 soft wakes at
