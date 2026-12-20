@@ -1,7 +1,8 @@
 # FocalTech FTE7001 / FT9338 Linux Driver (downstream libfprint)
 
-> **Downstream tree** based on the official libfprint `v1.94.10` release,
-> adding support for the FocalTech **FT9338** fingerprint sensor
+> **Downstream tree** based on official libfprint master `e7d5dff0`
+> (2026-12-03, 14 commits after tag `v1.94.100`), adding support for the
+> FocalTech **FT9338** fingerprint sensor
 > (ACPI `_HID`: **FTE7001**, found in the One Mix 3 and similar
 > Cherry Trail / Braswell tablets).
 >
@@ -14,24 +15,28 @@
 >   keypoint matcher (DoG + descriptors + RANSAC, pure C99, no GLib).
 >   It scores only rows 7–87 of each 88×88 frame (the leading 616 B are
 >   SPI echo, not image) and accepts at `FT9338_MATCH_THRESHOLD` 5.0,
->   calibrated on the real sensor: 22 of 32 genuine probe images pass
->   offline (30/32 with the quality gate simulated), while the worst of
->   7 impostor images reaches 4.24. The sensor yields ~1 NBIS minutia
->   per frame, so the FpImageDevice+NBIS path cannot work; the driver
+>   calibrated on the real sensor: out of 228 genuine probe images
+>   collected in Oct–Dec 2026, 188 pass (82.5%; 86.6% per press after
+>   collapsing repeat captures) and the worst of 7 impostor images
+>   reaches 4.3. Scoring is symmetric (max of both argument orders),
+>   which lifts genuine passes to 197/228 (90.4% per press) without
+>   raising any impostor score. The sensor yields ~1 NBIS minutia per
+>   frame, so the FpImageDevice+NBIS path cannot work; the driver
 >   therefore implements enroll/verify itself.
 > - `libfprint/drivers/ft9338-firmware.inc` — vendor firmware blob
 >   (see licensing note in the file header).
 > - SPI core additions (backported from the fte3600 downstream fork):
 >   `fpi_spi_transfer_set_full_duplex()` for single-CS full-duplex
->   transfers, `fpi_spi_transfer_set_sensitive()` to redact biometric
->   data from debug logs, and `fpi_print_get_type()`.
+>   transfers and `fpi_spi_transfer_set_sensitive()` to redact biometric
+>   data from debug logs. (`fpi_print_get_type()` is provided by
+>   upstream since 73f6413; the local copy was dropped on rebase.)
 > - Device core: allow `fp_device_close()` on a suspended device. Suspend
 >   has already cancelled every running action, so refusing the close
 >   left the device permanently stuck open after a suspend that
 >   interrupted a verify (observed: lock-screen fingerprint became
 >   silently dead until fprintd was restarted). Resume is now idempotent.
-> - Meson registration of the `fte7001` SPI driver (needs libgpiod ≥ 2.0
->   for the reset GPIO).
+> - Meson registration of the `fte7001` SPI driver in upstream's
+>   `drivers_info` table (needs libgpiod ≥ 2.0 for the reset GPIO).
 > - `tests/fte7001/` — standalone matcher regression test (synthetic
 >     fixtures only, no biometric data).
 >
@@ -44,16 +49,49 @@
 >
 > **中文说明：[README_zh.md](README_zh.md)**（改动清单、版本记录、构建步骤）。
 >
-> **Current downstream release: v2.2** — see [Downstream releases](#downstream-releases).
-> The libfprint base stays the untouched official `v1.94.10`;
-> `meson.build` keeps reporting `1.94.10` on purpose.
+> **Current downstream release: v2.3** — see [Downstream releases](#downstream-releases).
+> The libfprint base is the official upstream tree at `e7d5dff0`;
+> `meson.build` reports the upstream version (`1.94.100`).
 
 ## Downstream releases
 
-Versions of *this* repository only. The libfprint base is the untouched
-official `v1.94.10` release, and `meson.build` keeps reporting `1.94.10`
-on purpose — the downstream version lives in this file and in the git
+Versions of *this* repository only. The libfprint base is upstream
+master as of `e7d5dff0` (2026-12-03); `meson.build` reports upstream's
+`1.94.100` — the downstream version lives in this file and in the git
 tags.
+
+### v2.3 — 2026-12-20
+
+Data-driven tuning from the probe images collected Oct–Dec 2026, plus a
+rebase onto upstream master.
+
+- **Symmetric match score** (`fte7001_match_score_symmetric()`): the
+  single-direction score is asymmetric (Lowe ratio test and RANSAC
+  sampling are anchored on the first argument), and swapping the
+  arguments moves a score by up to several points. The verify worker now
+  takes `max(score(template, probe), score(probe, template))`. On the
+  real probe set (228 genuine probes after the 2026-10-15 enrolment,
+  7 impostor probes): probe pass 82.5% → 86.4%, per-press pass
+  86.6% → 90.4%, impostor maximum stays 4.3, threshold stays 5.0.
+  `fte7001_match_score()` is unchanged so the Python prototype parity
+  contract still holds. Matching cost doubles (~28 ms → ~56 ms per
+  9-frame verify, still negligible next to capture polling).
+- **Shorter suspend blind window**: `FT9338_SUSPEND_WAKE_FRAMES`
+  20 → 5 (1 s → 250 ms). The chip enters the all-zero suspend state
+  almost immediately after ARM; 15 days of logs showed 770 soft wakes at
+  a median 2.0 s interval, leaving a ~1 s window in which a touch is
+  missed until the next wake.
+- **Quieter logs**: the wait loop no longer logs all-zero 5B polls (24k
+  lines in 15 days); non-zero/ready frames are still logged. On hosts
+  with `G_MESSAGES_DEBUG=all`, narrowing it to `libfprint-fte7001` stops
+  the per-state SSM lines (60k lines/15 days) while keeping driver logs.
+- **Rebased onto upstream master `e7d5dff0`** (239 commits after
+  v1.94.10): adapted driver registration to the new `drivers_info`
+  meson layout, ported the sensitive redaction to the new
+  `fp_dbg_hex_dump_data()` logging helper, dropped the local
+  `fpi_print_get_type()` (upstream 73f6413). The `fp-device.c`
+  suspend/close fix is still not upstream and is kept.
+- No template format change; existing enrolments remain valid.
 
 ### v2.2 — 2026-10-15
 

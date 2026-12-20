@@ -5,11 +5,12 @@
 
 ## 这棵树是什么
 
-基于官方 libfprint `v1.94.10` 的下游树，为 FocalTech **FT9338** 指纹传感器
-（ACPI `_HID`：**FTE7001**，见于 One Mix 3 等 Cherry Trail / Braswell 平板）添加支持。
+基于官方 libfprint master `e7d5dff0`（2026-12-03，标签 `v1.94.100` 后 14 个提交）的下游树，
+为 FocalTech **FT9338** 指纹传感器（ACPI `_HID`：**FTE7001**，见于 One Mix 3 等
+Cherry Trail / Braswell 平板）添加支持。
 
-上游 libfprint 基线**未改动**，`meson.build` 仍报 `1.94.10`：本仓库自己的版本号只体现在
-`README.md` / 本文件与 git tag 上（当前 **v2.2**）。
+上游 libfprint 基线除下述改动外未动，`meson.build` 报上游版本 `1.94.100`：本仓库自己的
+版本号只体现在 `README.md` / 本文件与 git tag 上（当前 **v2.3**）。
 
 ## 相对上游的改动（尽量小、可审）
 
@@ -18,15 +19,17 @@
 - `libfprint/drivers/fte7001-matcher.c` / `.h` — 自研关键点匹配器（DoG + 描述子 + RANSAC，
   纯 C99，不依赖 GLib）。传感器 88×88、每帧约 1 个 NBIS 细节点，故 FpImageDevice + NBIS
   路线不可用，驱动自行实现录入/比对。匹配器只读每帧第 7–87 行（前 616 B 是 SPI 回显带，
-  不是图像，即 88×81），阈值 `FT9338_MATCH_THRESHOLD` = 5.0：32 张真指探针离线过 22/32
-  （模拟质量闸门后 30/32），7 张异指最高 4.24、无一通过。
+  不是图像，即 88×81），阈值 `FT9338_MATCH_THRESHOLD` = 5.0。2026-10-15 重录模板后的
+  228 张真指探针：单向通过 188/228（82.5%，折叠重复抓取后按按压 86.6%），7 张异指最高 4.3；
+  匹配取双向最大值后真指 197/228（按按压 90.4%），异指最高分不升。
 - `libfprint/drivers/ft9338-firmware.inc` — 厂商固件 blob（许可说明见文件头）。
 - SPI 核心补充（从 fte3600 下游 fork 回移）：`fpi_spi_transfer_set_full_duplex()`（单 CS 全双工）、
-  `fpi_spi_transfer_set_sensitive()`（把生物特征从调试日志里脱敏）、`fpi_print_get_type()`。
+  `fpi_spi_transfer_set_sensitive()`（把生物特征从调试日志里脱敏）。`fpi_print_get_type()`
+  已由上游 73f6413 提供，变基时删掉了本地副本。
 - 设备核心：允许对已挂起的设备执行 `fp_device_close()`。挂起时已取消所有在跑动作，旧逻辑仍拒绝关闭，
   会让设备永久卡在打开态（现象：一次验证被挂起打断后，锁屏指纹静默失效，直到重启 fprintd）；
   恢复逻辑改为幂等。
-- meson 注册 `fte7001` SPI 驱动（需要 libgpiod ≥ 2.0，用于复位 GPIO）。
+- 按上游新 `drivers_info` 表格式注册 `fte7001` SPI 驱动（需要 libgpiod ≥ 2.0，用于复位 GPIO）。
 - `tests/fte7001/` — 独立匹配器回归测试（只有合成夹具，不含任何真实指纹数据）。
 
 本树取代早期的 `fte7001-linux-driver` 仓库（至其 v2.0，基于第三方 fork）；版本线在这里延续
@@ -34,8 +37,30 @@
 
 ## 版本与变更记录
 
-下游版本号只指本仓库。libfprint 基线保持官方 `v1.94.10` 不动，`meson.build` 也照旧报
-`1.94.10` —— 版本号只写在本文件和 git tag 里。
+下游版本号只指本仓库。libfprint 基线为上游 master `e7d5dff0`（2026-12-03），`meson.build`
+报上游版本 `1.94.100` —— 下游版本号只写在本文件和 git tag 里。
+
+### v2.3 — 2026-12-20
+
+用 2026-10~12 收集的探针图做数据驱动调优，并把基线变基到上游 master。
+
+- **双向匹配取最大**（`fte7001_match_score_symmetric()`）：单向分不对称（Lowe 比率与 RANSAC
+  采样以第一参数为基准方向），互换参数分数可差数分。verify worker 改为取
+  `max(score(模板, 探针), score(探针, 模板))`。真实探针集（2026-10-15 录入后 228 张真指 +
+  7 张异指）：探针通过 82.5%→86.4%，按按压 86.6%→90.4%，异指最高分维持 4.3，阈值仍 5.0。
+  `fte7001_match_score()` 保持单向不变，Python 原型同图同分契约仍成立。匹配耗时翻倍
+  （9 帧一次 verify ~28 ms→~56 ms，相对采图轮询可忽略）。
+- **缩短挂起盲窗**：`FT9338_SUSPEND_WAKE_FRAMES` 20→5（1 s→250 ms）。芯片 ARM 后很快进入
+  全零挂起态；15 天日志实测 770 次软唤醒、间隔中位 2.0 s，旧值留下 ~1 s 盲窗，落在这段时间的
+  手指要等下次唤醒才被看到。
+- **日志减噪**：等待循环不再逐帧打印全零 5B 轮询（15 天 2.4 万行）；非零/就绪帧照常记录。
+  若宿主设了 `G_MESSAGES_DEBUG=all`，收窄为 `libfprint-fte7001` 可去掉 SSM 逐状态行
+  （15 天 6 万行）并保留驱动日志。
+- **变基到上游 master `e7d5dff0`**（v1.94.10 之后 239 个提交）：驱动注册改到新
+  `drivers_info` meson 结构；敏感脱敏移植到新的 `fp_dbg_hex_dump_data()` 日志接口；删掉
+  本地 `fpi_print_get_type()`（上游 73f6413 已有）。`fp-device.c` 的挂起/关闭修复上游仍未
+  合入，予以保留。
+- 模板格式未变，已录入指纹继续有效。
 
 ### v2.2 — 2026-10-15
 
